@@ -44,14 +44,41 @@ guestprep "Morgan Housel"
    - Questions asked only once, collapsed
    - The list of interviews scanned
 
-## Finding people to talk to: `scout` and `pitch`
+## Exploring a question: `riff`, `scout` and `pitch`
 
-The steps above start from a guest. These two commands start from a question.
+The steps above start from a guest. These three commands start from a question.
 
 ```
-guestprep scout "how do people know when to quit something?"
+guestprep riff "how do people know when to quit something?"     # seconds: chains, rhymes, ideas, people
+guestprep scout "how do people know when to quit something?"    # a minute or two: real people, searched
 guestprep pitch "Helen Macdonald" --about "falconer and writer" --topic "how do people know when to quit something?"
 ```
+
+On your phone, use [PROMPT.md](PROMPT.md) instead: one prompt to paste into
+a Claude Project (or ChatGPT) that does all three as a conversation.
+
+**`riff`** is a fast burst of associations. It's one call with no web
+search, and it prints as it's written, so the first ideas show up in
+seconds. You get:
+
+- **Chains**: `A → B → C → D` with why each hop holds, ending in a question
+  you wouldn't have reached alone
+- **Rhymes**: things from distant fields with the same underlying structure
+- **Ideas to look up**, with search terms
+- **Tensions** inside the question
+- **Questions nobody asks**
+- **People at the junctions**: named from memory, so check them before reaching out
+
+It isn't cached on purpose: run it again and you get different associations.
+
+```
+guestprep riff "..." --guest "Helen Macdonald"   # chain from their work to the question, plus "their work, sideways"
+guestprep riff "..." --deeper "hawk weight → hunger as willingness"   # zoom into a thread you liked
+guestprep riff "..." --more                      # twice as many of everything
+guestprep riff "..." --deep                      # thinks harder (slower); --fast is quickest
+```
+
+It also saves `riff-<question>.md`. Add `--no-save` to only print.
 
 **`scout`** finds people whose work meets your question from an unexpected
 side: the falconer for a question about attention, not the attention
@@ -74,7 +101,9 @@ researcher.
    with, and a ready-to-paste `guestprep pitch` command. Only people found in
    steps 2-3 can be picked, so nobody is made up.
 
-It writes `scout-<question>.md` (and a `.json`).
+It writes `scout-<question>.md` (and a `.json`). It takes about a minute
+or two; `riff` is the instant version, but its people are from memory, not
+searched.
 
 ```
 guestprep scout "..." --leap far           # bolder leaps (or --leap near for adjacent fields)
@@ -100,7 +129,8 @@ interviewers usually ask them. Then it writes about 5 threads. Each one:
   adapt (no flattery), and a follow-up question if they bite
 
 The top of the file lists what to steer clear of: the topics and stock
-answers they always give. It writes `pitch-<name>.md` (and a `.json`). It
+answers they always give. The end has 6-8 looser association chains from
+their work to your question, to riff on. It writes `pitch-<name>.md` (and a `.json`). It
 doesn't write the whole email, so the email still sounds like you.
 
 ```
@@ -113,9 +143,9 @@ If you've already run `guestprep "Name"` in the same folder, `pitch` reads
 `guestprep-name.json` and avoids every question they've been asked in two or
 more interviews (or point to one with `--sheet`).
 
-**Cost:** a `scout` run is roughly $0.50-1.50 (20 web searches, plus Opus 5.5
-for the lenses and picks, plus Sonnet 5.5 to screen papers). A `pitch` is
-roughly $0.30-1. Both are cached for a week, so re-running the same question
+**Cost:** a `riff` is a few cents. A `scout` run is roughly $0.30-1 (12 web
+searches, plus Opus 5.5 for the lenses and picks, plus Sonnet 5.5 to screen
+papers). A `pitch` is roughly $0.20-0.60. Both are cached for a week, so re-running the same question
 or person is nearly free.
 
 ## Install
@@ -127,6 +157,9 @@ bash install.sh
 This installs guestprep and adds two commands to every new Terminal window:
 `guestprep` (from any folder) and `guestprep-update` (download the latest
 version). Run it again any time; it's safe.
+
+`guestprep-update` gets the main branch. To try a branch before it's merged:
+`guestprep-update BRANCH-NAME`.
 
 The repository is private, so `guestprep-update` downloads with your GitHub
 login through GitHub's `gh` tool. Set that up once:

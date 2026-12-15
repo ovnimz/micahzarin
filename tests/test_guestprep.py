@@ -866,6 +866,7 @@ def test_scout_merges_same_person():
 THREADS = {
     "who": "falconer and writer",
     "their_usual": ["grief", "nature writing"],
+    "chains": ["flying weight → hunger → appetite for risk → when to quit"],
     "threads": [
         {"title": "Weight as will", "piece_title": "On Flying Weight", "piece_url": "https://hm.example/weight",
          "detail": "Hawks hunt only within a narrow weight band.", "quote": "a hawk at the right weight wants to fly",
@@ -915,6 +916,7 @@ def test_pitch_end_to_end(tmp_path, monkeypatch, capsys):
     assert "⚠" not in first and "⚠" in second  # quote checked against its page
     assert ">" not in third.split("**The leap")[0]  # no quote block when there's no quote
     assert "1 of 2 quotes checked" in capsys.readouterr().err
+    assert "## Chains to riff on\n\n- flying weight → hunger → appetite for risk → when to quit" in md
     # cached
     cli.main(["pitch", "Helen Macdonald", "--topic", "when to quit", "-n", "3", "--cache-dir", str(tmp_path / "c")])
     assert len(calls) == 1
@@ -926,3 +928,48 @@ def test_subcommands_need_key(monkeypatch, capsys):
     assert cli.main(["scout", "anything"]) == 2
     assert cli.main(["pitch", "X", "--topic", "y"]) == 2
     assert "ANTHROPIC_API_KEY" in capsys.readouterr().err
+
+
+class _TextStream:
+    def __init__(self, chunks, content=None):
+        self.text_stream = iter(chunks)
+        self.msg = SimpleNamespace(stop_reason="end_turn", content=content or [SimpleNamespace(type="text", text="".join(chunks))])
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+    def get_final_message(self): return self.msg
+
+
+def test_riff_streams_and_saves(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.chdir(tmp_path)
+    calls = []
+
+    def stream(**kw):
+        calls.append(kw)
+        return _TextStream(["## Chains\n", "hawk → hunger"])
+
+    monkeypatch.setattr(cli, "make_client", lambda: SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(stream=stream))))
+    assert cli.main(["riff", "when to quit?", "--guest", "Helen Macdonald", "--deeper", "hunger"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("## Chains\nhawk → hunger")  # streamed to the terminal as it arrived
+    kw = calls[0]
+    assert kw["model"] == "claude-opus-5-5" and kw["output_config"] == {"effort": "low"}  # fast by default
+    assert "## Their work, sideways" in kw["system"] and "6 chains" in kw["system"]
+    assert "Go deeper on this one thread" in kw["messages"][0]["content"]
+    saved = (tmp_path / "riff-when-to-quit-helen-macdonald-hunger.md").read_text()
+    assert saved.startswith("# Riff: when to quit? × Helen Macdonald") and "hawk → hunger" in saved
+
+    calls.clear()
+    assert cli.main(["riff", "x", "--more", "--fast", "--no-save"]) == 0
+    assert calls[0]["model"] == "claude-sonnet-5-5" and "12 chains" in calls[0]["system"]
+    assert "Their work, sideways" not in calls[0]["system"]
+    assert list(tmp_path.glob("riff-x*")) == []
+
+
+def test_riff_keeps_only_the_answer_after_a_fallback():
+    from guestprep.llm import stream_text
+
+    content = [SimpleNamespace(type="text", text="declined partial"), SimpleNamespace(type="fallback"),
+               SimpleNamespace(type="text", text="real answer")]
+    client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(stream=lambda **kw: _TextStream(["x"], content))))
+    assert stream_text(client, model="m", system="s", user="u") == "real answer"

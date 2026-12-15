@@ -10,7 +10,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
-from . import books, cluster, discover, extract, guide, papers, pitch, report, scout, suggest, transcripts, web, writing
+from . import books, cluster, discover, extract, guide, papers, pitch, report, riff, scout, suggest, transcripts, web, writing
 from .llm import DEFAULT_MODEL, FAST_MODEL, LLMError, make_client
 from .plan import make_plan
 from .models import Episode
@@ -52,6 +52,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         prog="guestprep", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog='also:\n'
+               '  guestprep riff "a question"             a fast burst of associations: chains, rhymes, ideas, people\n'
                '  guestprep scout "a question"            find people whose work meets it from an unexpected side\n'
                '  guestprep pitch "Name" --topic "..."    threads to open an email with\n'
                '  (add -h to either for options)',
@@ -374,8 +375,8 @@ def _guarded(fn) -> int:
 
 
 def subcommand(name: str, argv: list[str]) -> int:
-    """`guestprep scout ...` and `guestprep pitch ...`."""
-    mod = scout if name == "scout" else pitch
+    """`guestprep riff ...`, `guestprep scout ...` and `guestprep pitch ...`."""
+    mod = {"riff": riff, "scout": scout, "pitch": pitch}[name]
     args = mod.parse_args(argv)
     if not _has_key():
         return 2
@@ -384,7 +385,7 @@ def subcommand(name: str, argv: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if argv and argv[0] in ("scout", "pitch"):
+    if argv and argv[0] in ("riff", "scout", "pitch"):
         return subcommand(argv[0], argv[1:])
     args = parse_args(argv)
     args.plan = make_plan(

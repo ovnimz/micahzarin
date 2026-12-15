@@ -288,7 +288,7 @@ REPORT_PEOPLE = {
 
 
 def practitioners(client, model: str, question: str, lens_list: list[dict], effort: str, cache_dir: Path,
-                  searches: int = 20) -> list[dict]:
+                  searches: int = 12) -> list[dict]:
     listing = "\n".join(f"- {l['field']}: {l['disguise']} (people: {l['practitioners']})" for l in lens_list)
     key = hashlib.sha1(f"{question}|{listing}|{model}|{searches}".lower().encode()).hexdigest()[:12]
     cache = cache_dir / "scout" / f"web-{key}.json"
@@ -480,10 +480,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                    help="leave this person out, e.g. someone you've already had on (repeatable)")
     p.add_argument("--no-academics", action="store_true", help="skip the OpenAlex search for researchers")
     p.add_argument("--no-web", action="store_true", help="skip the web search for practitioners and writers")
-    p.add_argument("--searches", type=int, default=20, help="web searches for practitioners (default 20)")
+    p.add_argument("--searches", type=int, default=12, help="web searches for practitioners (default 12)")
     p.add_argument("--model", default=None, help=f"model for lenses and picks (default {DEFAULT_MODEL})")
     p.add_argument("--effort", default=None, choices=["low", "medium", "high", "xhigh", "max"])
-    p.add_argument("--fast", action="store_true", help=f"cheaper: every step on {FAST_MODEL} at medium")
+    p.add_argument("--fast", action="store_true", help=f"quicker: every step on {FAST_MODEL}")
     p.add_argument("-o", "--out", type=Path, help="report path (default scout-<question>.md); a .json is written alongside")
     p.add_argument("--cache-dir", type=Path, default=Path.home() / ".cache" / "guestprep")
     return p.parse_args(argv)
@@ -494,8 +494,8 @@ def slug(s: str, n: int = 50) -> str:
 
 
 def run(args: argparse.Namespace, client) -> int:
-    deep = (FAST_MODEL if args.fast else args.model or DEFAULT_MODEL, args.effort or ("medium" if args.fast else "high"))
-    reader = (FAST_MODEL, args.effort or "medium")
+    deep = (FAST_MODEL if args.fast else args.model or DEFAULT_MODEL, args.effort or "medium")
+    reader = (FAST_MODEL, args.effort or "low")
     print(f"Finding the fields where this question hides ({args.lenses} lenses)...", file=sys.stderr)
     lens_data = lenses(client, deep[0], args.question, args.lenses, args.leap, deep[1], args.cache_dir)
     for l in lens_data["lenses"]:

@@ -83,6 +83,11 @@ flattery, no "I loved", no "as a huge admirer". Refer to the piece by name.
 Also list their_usual: the topics, stories and stock positions they're \
 always asked about or always give, which the host should steer clear of.
 
+Also write chains: 6-8 quick association chains, each 3-5 hops written as \
+"A → B → C → D", starting from something specific in their work and ending \
+at the host's question by a route nobody would take on purpose. These are \
+looser than the threads: raw material for the host to riff on.
+
 When you're done, call submit_threads once."""
 
 SUBMIT_TOOL = {
@@ -94,6 +99,7 @@ SUBMIT_TOOL = {
         "properties": {
             "who": {"type": "string", "description": "one line on who they are"},
             "their_usual": {"type": "array", "items": {"type": "string"}},
+            "chains": {"type": "array", "items": {"type": "string"}},
             "threads": {
                 "type": "array",
                 "items": {
@@ -119,7 +125,7 @@ SUBMIT_TOOL = {
                 },
             },
         },
-        "required": ["who", "their_usual", "threads"],
+        "required": ["who", "their_usual", "chains", "threads"],
         "additionalProperties": False,
     },
 }
@@ -152,8 +158,8 @@ def research(client, model: str, effort: str, name: str, about: str, topic: str,
         + (f"\n\n{extra}" if extra else "")
     )
     tools = [
-        {"type": "web_search_20260209", "name": "web_search", "max_uses": 12},
-        {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 10},
+        {"type": "web_search_20260209", "name": "web_search", "max_uses": 8},
+        {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 6},
         SUBMIT_TOOL,
     ]
     try:
@@ -206,6 +212,8 @@ def render(name: str, topic: str, result: dict) -> str:
         out += [f"**Why it's fresh:** {_esc(t['why_fresh'])}", ""]
         out += [f"**Open with:** {_esc(t['opener'])}", ""]
         out += [f"**If they bite:** {_esc(t['follow_up'])}", ""]
+    if result.get("chains"):
+        out += ["## Chains to riff on", ""] + [f"- {_esc(c)}" for c in result["chains"]] + [""]
     return "\n".join(out)
 
 
@@ -237,7 +245,7 @@ def run(args: argparse.Namespace, client) -> int:
     from .scout import slug
 
     model = FAST_MODEL if args.fast else args.model or DEFAULT_MODEL
-    effort = args.effort or ("medium" if args.fast else "high")
+    effort = args.effort or "medium"
     extra: list[str] = []
     known: dict[str, str] = {}
 
