@@ -67,3 +67,34 @@ def call_json(
         return json.loads(text)
     except json.JSONDecodeError as e:
         raise LLMError(f"model returned invalid JSON: {e}") from e
+
+
+def stream_text(client, *, model: str, system: str, user: str, effort: str = "low", max_tokens: int = 16000,
+                on_text=None) -> str:
+    """Plain-text answer, handed to on_text(chunk) as it arrives. Returns the final text.
+
+    If a refusal fallback happens mid-stream, the live output may include the
+    declined model's partial text; the returned text is only the final answer.
+    """
+    with client.beta.messages.stream(
+        model=model,
+        max_tokens=max_tokens,
+        system=system,
+        messages=[{"role": "user", "content": user}],
+        output_config={"effort": effort},
+        betas=[FALLBACK_BETA],
+        extra_body={"fallbacks": "default"},
+    ) as stream:
+        for chunk in stream.text_stream:
+            if on_text:
+                on_text(chunk)
+        msg = stream.get_final_message()
+    if msg.stop_reason == "refusal":
+        raise LLMError("the request was declined")
+    parts: list[str] = []
+    for block in msg.content:
+        if block.type == "fallback":
+            parts = []
+        elif block.type == "text":
+            parts.append(block.text)
+    return "".join(parts).strip()

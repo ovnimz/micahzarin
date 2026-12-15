@@ -767,3 +767,209 @@ def test_openalex_rate_limit_message(tmp_path, monkeypatch):
     monkeypatch.setattr(requests, "get", lambda *a, **k: SimpleNamespace(status_code=429, text="Rate limit exceeded"))
     with pytest.raises(papers.PapersError, match="OPENALEX_API_KEY"):
         papers.list_works({"id": "A1"}, tmp_path)
+
+
+# ---------------------------------------------------------------- scout / pitch
+
+LENSES = {
+    "restated": "How do people know when to stop?",
+    "obvious_fields": ["decision science"],
+    "lenses": [
+        {"field": "falconry", "disguise": "when to fly the bird", "distance": "far",
+         "search_terms": ["raptor training hunger"], "practitioners": "falconers"},
+        {"field": "mountaineering", "disguise": "turnaround times", "distance": "middle",
+         "search_terms": ["summit turnaround decisions"], "practitioners": "guides"},
+    ],
+}
+
+SCOUT_WORKS = {"results": [
+    {"id": "W1", "doi": "https://doi.org/1", "title": "Hunger and the Hawk", "publication_year": 2019, "cited_by_count": 12,
+     "primary_location": {"source": {"display_name": "J. Raptors"}},
+     "abstract_inverted_index": {"Weight": [0], "matters.": [1]},
+     "authorships": [
+         {"author": {"id": "https://openalex.org/A9", "display_name": "Ana Reyes"}, "institutions": [{"display_name": "Uni Falcon"}]},
+         {"author": {"id": "https://openalex.org/A8", "display_name": "Bo Li"}, "institutions": []},
+     ]},
+]}
+
+
+class ScoutClient:
+    def __init__(self):
+        self.calls = []
+        self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self._stream))
+
+    def _stream(self, **kw):
+        self.calls.append(kw)
+        if "tools" in kw:  # practitioners web search
+            assert kw["tools"][0]["type"] == "web_search_20260209"
+            block = SimpleNamespace(type="tool_use", name="report_people", input={"people": [
+                {"name": "Sam Ortiz", "who": "mountain guide", "lens": "mountaineering", "work_title": "Turning Back",
+                 "work_url": "https://sam.example/turning-back", "note": "an essay on the 2pm rule"},
+                {"name": "No Link", "who": "x", "lens": "falconry", "work_title": "x", "work_url": "", "note": ""},
+            ]})
+            return _Wrap(SimpleNamespace(content=[block], stop_reason="tool_use"))
+        user_ = kw["messages"][0]["content"]
+        if "List 2 lenses" in user_:
+            return FakeStream(LENSES)
+        if "Papers:" in user_:  # relevance screen of OpenAlex results, per lens
+            assert kw["output_config"]["effort"] == "low" and kw["model"] == "claude-sonnet-5-5"
+            return FakeStream({"keep": [0, 7]} if "falconry" in user_ else {"keep": []})
+        assert "Candidates:" in user_ and "Obvious fields to avoid: decision science" in user_
+        assert "Sam Ortiz" in user_ and "Ana Reyes" in user_ and "No Link" not in user_
+        assert "Bo Li" not in user_  # excluded
+        return FakeStream({"picks": [
+            {"candidate": 0, "angle": "The 2pm rule is a pre-commitment.", "not_obvious": "Guides aren't asked this.",
+             "start_with": 0, "about": "mountain guide", "wildcard": False},
+            {"candidate": 99, "angle": "made up", "not_obvious": "", "start_with": 0, "about": "", "wildcard": True},
+            {"candidate": 1, "angle": "Hunger sets the hawk's will to hunt.", "not_obvious": "Falconry!",
+             "start_with": 5, "about": "raptor researcher", "wildcard": True},
+        ]})
+
+
+def test_scout_end_to_end(tmp_path, monkeypatch, capsys):
+    import requests
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(requests, "get", lambda url, params=None, **kw: SimpleNamespace(
+        status_code=200, json=lambda: SCOUT_WORKS, text=""))
+    fake = ScoutClient()
+    monkeypatch.setattr(cli, "make_client", lambda: fake)
+    out = tmp_path / "s.md"
+    assert cli.main(["scout", "when to quit?", "--lenses", "2", "-n", "5", "--exclude", "Bo Li",
+                     "-o", str(out), "--cache-dir", str(tmp_path / "c")]) == 0
+    md = out.read_text()
+    assert md.index("## 1. Sam Ortiz") < md.index("## 2. Ana Reyes")  # made-up candidate 99 dropped
+    assert "[Turning Back](https://sam.example/turning-back)" in md
+    assert "[Hunger and the Hawk](https://doi.org/1)" in md  # out-of-range start_with falls back to first item
+    assert 'guestprep pitch "Ana Reyes" --about "raptor researcher" --topic "when to quit?" --openalex-author A9' in md
+    assert "🎲 wildcard" in md and "**falconry** (far)" in md
+    data = json.loads(out.with_suffix(".json").read_text())
+    assert [p["name"] for p in data["picks"]] == ["Sam Ortiz", "Ana Reyes"]
+    # lenses and web results are cached: a re-run only repeats the picking call
+    n = len(fake.calls)
+    cli.main(["scout", "when to quit?", "--lenses", "2", "-n", "5", "--exclude", "Bo Li",
+              "-o", str(out), "--cache-dir", str(tmp_path / "c")])
+    assert len(fake.calls) == n + 1
+
+
+def test_scout_merges_same_person():
+    from guestprep import scout
+
+    a = {"name": "Ana Reyes", "kind": "academic", "lens": "x", "who": "", "evidence": [{"url": "u1"}]}
+    b = {"name": "ana  reyes", "kind": "practitioner", "lens": "y", "who": "", "evidence": [{"url": "u2"}, {"url": "u1"}]}
+    merged = scout.merge([a, b], [])
+    assert len(merged) == 1 and merged[0]["kind"] == "academic + practitioner"
+    assert [e["url"] for e in merged[0]["evidence"]] == ["u1", "u2"]
+    assert a["evidence"] == [{"url": "u1"}]  # inputs untouched
+
+
+THREADS = {
+    "who": "falconer and writer",
+    "their_usual": ["grief", "nature writing"],
+    "chains": ["flying weight → hunger → appetite for risk → when to quit"],
+    "threads": [
+        {"title": "Weight as will", "piece_title": "On Flying Weight", "piece_url": "https://hm.example/weight",
+         "detail": "Hawks hunt only within a narrow weight band.", "quote": "a hawk at the right weight wants to fly",
+         "leap": "Maybe quitting is a weight problem.", "move": "analogy", "why_fresh": "No interview mentions it.",
+         "opener": "In On Flying Weight you describe...", "follow_up": "What is your flying weight?"},
+        {"title": "Made up", "piece_title": "X", "piece_url": "https://hm.example/x", "detail": "d",
+         "quote": "words that are not on the page", "leap": "l", "move": "detail", "why_fresh": "w",
+         "opener": "o", "follow_up": "f"},
+        {"title": "No quote", "piece_title": "Y", "piece_url": "https://hm.example/y", "detail": "d", "quote": "",
+         "leap": "l", "move": "inversion", "why_fresh": "w", "opener": "o", "follow_up": "f"},
+    ],
+}
+
+
+def test_pitch_end_to_end(tmp_path, monkeypatch, capsys):
+    from guestprep import web
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.chdir(tmp_path)
+    # a guestprep sheet for the same person, picked up automatically
+    (tmp_path / "guestprep-helen-macdonald.json").write_text(json.dumps({
+        "clusters": [{"canonical_question": "How did grief shape the book?", "times_asked": 5},
+                     {"canonical_question": "Once only", "times_asked": 1}],
+        "guide": {"ideas": [{"name": "Nature as consolation"}]},
+    }))
+    pages = {"https://hm.example/weight": ("t", "He said: A hawk at the right weight wants to fly. Then..."),
+             "https://hm.example/x": ("t", "something else entirely")}
+    monkeypatch.setattr(web, "page_text", lambda url, cache_dir, quiet=False: pages.get(url))
+    calls = []
+
+    def create(**kw):
+        calls.append(kw)
+        assert [t.get("name") for t in kw["tools"]] == ["web_search", "web_fetch", "submit_threads"]
+        user_ = kw["messages"][0]["content"]
+        assert "How did grief shape the book? (asked in 5 interviews)" in user_ and "Once only" not in user_
+        assert "Nature as consolation" in user_ and "Write 3 threads" in user_
+        return SimpleNamespace(content=[SimpleNamespace(type="tool_use", name="submit_threads", input=THREADS)],
+                               stop_reason="tool_use")
+
+    monkeypatch.setattr(cli, "make_client", lambda: SimpleNamespace(
+        beta=SimpleNamespace(messages=SimpleNamespace(stream=streaming(create)))))
+    assert cli.main(["pitch", "Helen Macdonald", "--topic", "when to quit", "-n", "3",
+                     "--cache-dir", str(tmp_path / "c")]) == 0
+    md = (tmp_path / "pitch-helen-macdonald.md").read_text()
+    assert "**Steer clear of (what they always get asked or always say):** grief; nature writing" in md
+    first, second, third = md.split("## ")[1:4]
+    assert "⚠" not in first and "⚠" in second  # quote checked against its page
+    assert ">" not in third.split("**The leap")[0]  # no quote block when there's no quote
+    assert "1 of 2 quotes checked" in capsys.readouterr().err
+    assert "## Chains to riff on\n\n- flying weight → hunger → appetite for risk → when to quit" in md
+    # cached
+    cli.main(["pitch", "Helen Macdonald", "--topic", "when to quit", "-n", "3", "--cache-dir", str(tmp_path / "c")])
+    assert len(calls) == 1
+
+
+def test_subcommands_need_key(monkeypatch, capsys):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    assert cli.main(["scout", "anything"]) == 2
+    assert cli.main(["pitch", "X", "--topic", "y"]) == 2
+    assert "ANTHROPIC_API_KEY" in capsys.readouterr().err
+
+
+class _TextStream:
+    def __init__(self, chunks, content=None):
+        self.text_stream = iter(chunks)
+        self.msg = SimpleNamespace(stop_reason="end_turn", content=content or [SimpleNamespace(type="text", text="".join(chunks))])
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+    def get_final_message(self): return self.msg
+
+
+def test_riff_streams_and_saves(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.chdir(tmp_path)
+    calls = []
+
+    def stream(**kw):
+        calls.append(kw)
+        return _TextStream(["## Chains\n", "hawk → hunger"])
+
+    monkeypatch.setattr(cli, "make_client", lambda: SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(stream=stream))))
+    assert cli.main(["riff", "when to quit?", "--guest", "Helen Macdonald", "--deeper", "hunger"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("## Chains\nhawk → hunger")  # streamed to the terminal as it arrived
+    kw = calls[0]
+    assert kw["model"] == "claude-opus-5-5" and kw["output_config"] == {"effort": "low"}  # fast by default
+    assert "## Their work, sideways" in kw["system"] and "6 chains" in kw["system"]
+    assert "Go deeper on this one thread" in kw["messages"][0]["content"]
+    saved = (tmp_path / "riff-when-to-quit-helen-macdonald-hunger.md").read_text()
+    assert saved.startswith("# Riff: when to quit? × Helen Macdonald") and "hawk → hunger" in saved
+
+    calls.clear()
+    assert cli.main(["riff", "x", "--more", "--fast", "--no-save"]) == 0
+    assert calls[0]["model"] == "claude-sonnet-5-5" and "12 chains" in calls[0]["system"]
+    assert "Their work, sideways" not in calls[0]["system"]
+    assert list(tmp_path.glob("riff-x*")) == []
+
+
+def test_riff_keeps_only_the_answer_after_a_fallback():
+    from guestprep.llm import stream_text
+
+    content = [SimpleNamespace(type="text", text="declined partial"), SimpleNamespace(type="fallback"),
+               SimpleNamespace(type="text", text="real answer")]
+    client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(stream=lambda **kw: _TextStream(["x"], content))))
+    assert stream_text(client, model="m", system="s", user="u") == "real answer"
