@@ -10,7 +10,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
-from . import books, cluster, discover, extract, guide, papers, report, suggest, transcripts, web, writing
+from . import books, cluster, discover, extract, guide, papers, pitch, report, scout, suggest, transcripts, web, writing
 from .llm import DEFAULT_MODEL, FAST_MODEL, LLMError, make_client
 from .plan import make_plan
 from .models import Episode
@@ -49,7 +49,13 @@ def _slug(s: str) -> str:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="guestprep", description=__doc__)
+    p = argparse.ArgumentParser(
+        prog="guestprep", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog='also:\n'
+               '  guestprep scout "a question"            find people whose work meets it from an unexpected side\n'
+               '  guestprep pitch "Name" --topic "..."    threads to open an email with\n'
+               '  (add -h to either for options)',
+    )
     p.add_argument("guest", help='Guest\'s full name, e.g. "Morgan Housel"')
     p.add_argument("-n", "--max-interviews", type=int, default=15, help="stop after this many usable interviews (default 15)")
     p.add_argument("--per-query", type=int, default=15, help="YouTube results per search query (default 15)")
@@ -336,7 +342,50 @@ def run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _has_key() -> bool:
+    if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
+        return True
+    print(NO_KEY_HELP, file=sys.stderr)
+    return False
+
+
+def _guarded(fn) -> int:
+    """Run fn(), turning the usual API problems into one clear line instead of a traceback."""
+    try:
+        return fn()
+    except KeyboardInterrupt:
+        return 130
+    except Exception as e:
+        import anthropic
+
+        if isinstance(e, anthropic.AuthenticationError) or "Could not resolve authentication" in str(e):
+            detail = getattr(e, "message", None) or str(e)
+            print(f"Claude API authentication failed: {detail}", file=sys.stderr)
+            print("Check the key with: echo ${ANTHROPIC_API_KEY:0:12}  (open a new Terminal window after changing ~/.zshrc)",
+                  file=sys.stderr)
+            return 2
+        if isinstance(e, anthropic.APIConnectionError):
+            print(f"Couldn't reach the Claude API: {e}", file=sys.stderr)
+            return 2
+        if isinstance(e, (LLMError, scout.ScoutError)):
+            print(f"Stopped: {e}", file=sys.stderr)
+            return 1
+        raise
+
+
+def subcommand(name: str, argv: list[str]) -> int:
+    """`guestprep scout ...` and `guestprep pitch ...`."""
+    mod = scout if name == "scout" else pitch
+    args = mod.parse_args(argv)
+    if not _has_key():
+        return 2
+    return _guarded(lambda: mod.run(args, make_client()))
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ("scout", "pitch"):
+        return subcommand(argv[0], argv[1:])
     args = parse_args(argv)
     args.plan = make_plan(
         fast=args.fast, dense=args.dense or bool(args.book or args.papers),
@@ -357,26 +406,9 @@ def main(argv: list[str] | None = None) -> int:
         print("--web uses Claude to search, so it can't be combined with --no-llm.", file=sys.stderr)
         return 2
     needs_claude = args.web or not (args.no_llm or args.list_only)
-    if needs_claude and not os.environ.get("ANTHROPIC_API_KEY") and not os.environ.get("ANTHROPIC_AUTH_TOKEN"):
-        print(NO_KEY_HELP, file=sys.stderr)
+    if needs_claude and not _has_key():
         return 2
-    try:
-        return run(args)
-    except KeyboardInterrupt:
-        return 130
-    except Exception as e:
-        import anthropic
-
-        if isinstance(e, anthropic.AuthenticationError) or "Could not resolve authentication" in str(e):
-            detail = getattr(e, "message", None) or str(e)
-            print(f"Claude API authentication failed: {detail}", file=sys.stderr)
-            print("Check the key with: echo ${ANTHROPIC_API_KEY:0:12}  (open a new Terminal window after changing ~/.zshrc)",
-                  file=sys.stderr)
-            return 2
-        if isinstance(e, anthropic.APIConnectionError):
-            print(f"Couldn't reach the Claude API: {e}", file=sys.stderr)
-            return 2
-        raise
+    return _guarded(lambda: run(args))
 
 
 if __name__ == "__main__":

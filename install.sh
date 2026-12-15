@@ -32,6 +32,7 @@ EOF
 echo
 echo "Done. Open a new Terminal window, then from any folder:"
 echo "  guestprep \"Guest Name\" --web"
+echo "  guestprep scout \"a question you want to explore\""
 echo "  guestprep-update        # get the latest version"
 if ! command -v gh >/dev/null || ! gh auth token >/dev/null 2>&1; then
   echo
